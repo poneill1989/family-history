@@ -15,12 +15,14 @@ async function index(check) {
   if (live) { seen = Date.now(); await c.put(base + 'm.bin', new Response(b)); const keep = new Set(Object.values(map).map(e => base + 'x/' + e[0]).concat(base + 'm.bin')); for (const q of await c.keys()) if (!keep.has(new URL(q.url).pathname)) await c.delete(q); }
   return map;
 }
+// GitHub sometimes says it is busy. Wait a little and ask again.
+async function pull(url) { let r; for (const ms of [0, 400, 1200, 3000]) { if (ms) await new Promise(ok => setTimeout(ok, ms)); r = await fetch(url).catch(() => null); if (r && (r.ok || r.status === 404)) return r; } return r || new Response('', { status: 504 }); }
 async function answer(req, path, nav, again) {
   const m = await index(nav); if (!m) return fetch(req);
   if (nav && path.length > 1) path = path.replace(/\/$/, ''); if (path === '/index.html') path = '/';
   const hit = Object.hasOwn(m, path), e = hit ? m[path] : nav ? m['/404'] : null; if (!e) return new Response('', { status: 404 });
   const c = await caches.open(store), url = base + 'x/' + e[0]; let r = await c.match(url);
-  if (!r) { r = await fetch(url); if (!r.ok) { if (again) return new Response('', { status: 502 }); seen = 0; map = undefined; return answer(req, path, nav, true); } await c.put(url, r.clone()).catch(() => {}); }
+  if (!r) { r = await pull(url); if (!r.ok) { if (again) return new Response('', { status: 502 }); seen = 0; map = undefined; return answer(req, path, nav, true); } await c.put(url, r.clone()).catch(() => {}); }
   const headers = { 'content-type': e[1] }; if (e[1].startsWith('text/html')) headers['content-security-policy'] = csp;
   return new Response(await open(await r.arrayBuffer()), { status: hit ? 200 : 404, headers });
 }
