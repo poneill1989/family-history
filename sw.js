@@ -20,7 +20,7 @@ async function pull(url) { let r; for (const ms of [0, 400, 1200, 3000]) { if (m
 async function answer(req, path, nav, again) {
   const m = await index(nav); if (!m) return fetch(req);
   if (nav && path.length > 1) path = path.replace(/\/$/, ''); if (path === '/index.html') path = '/';
-  const hit = Object.hasOwn(m, path), e = hit ? m[path] : nav ? m['/404'] : null; if (!e) return new Response('', { status: 404 });
+  const hit = Object.prototype.hasOwnProperty.call(m, path), e = hit ? m[path] : nav ? m['/404'] : null; if (!e) return new Response('', { status: 404 });
   const c = await caches.open(store), url = base + 'x/' + e[0]; let r = await c.match(url);
   if (!r) { r = await pull(url); if (!r.ok) { if (again) return new Response('', { status: 502 }); seen = 0; map = undefined; return answer(req, path, nav, true); } await c.put(url, r.clone()).catch(() => {}); }
   const headers = { 'content-type': e[1] }; if (e[1].startsWith('text/html')) headers['content-security-policy'] = csp;
@@ -29,7 +29,7 @@ async function answer(req, path, nav, again) {
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('message', e => {
-  if (e.data === 'fresh') { key = map = undefined; seen = 0; }
+  if (e.data === 'fresh') { key = map = undefined; seen = 0; e.waitUntil(self.clients.claim()); }
   if (e.data === 'lock') e.waitUntil((async () => { key = map = undefined; await keys('readwrite', s => s.delete('key')); await caches.delete(store); if (e.ports[0]) e.ports[0].postMessage('ok'); })());
 });
 self.addEventListener('fetch', e => {
