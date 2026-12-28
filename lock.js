@@ -26,26 +26,28 @@
   const index = () => pull(base + 'm.bin', { cache: 'no-cache' }), list = async (key, b) => { try { return new Map(Object.entries(JSON.parse(new TextDecoder().decode(await open(key, b))))); } catch { return null; } };
 
   // ---- way in 1: the service worker, but only once it has shown that it can open a file ----
-  const worker = async () => { if (!('serviceWorker' in navigator) || mem('plain')) return false; const sw = navigator.serviceWorker; let late = false;
+  const worker = async () => { let sw, late = false; try { sw = !mem('plain') && navigator.serviceWorker; } catch { /* forbidden */ } if (!sw) return false;
     const tryIt = async () => { await sw.register(base + 'sw.js', { scope: base, updateViaCache: 'none' }); const reg = await sw.ready; reg.active.postMessage('fresh'); while (!sw.controller) { if (late) return false; await wait(50); } return (await fetch(base + 'js/inside.js', { cache: 'no-store' })).ok; };
     try { return await Promise.race([tryIt(), wait(6000).then(() => { late = true; return false; })]); } catch { return false; } };
 
   // ---- way in 2: open this page here ----
+  const own = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'), made = new Map();
   const read = async (key, map) => {
     const inside = u => { try { const x = new URL(u, location.href); if (x.origin !== location.origin || !x.pathname.startsWith(base)) return null; const p = decodeURIComponent(x.pathname.slice(base.length - 1)); return map.has(p) && !map.get(p)[1].startsWith('text/html') ? p : null; } catch { return null; } };
-    const get = async p => open(key, await pull(base + 'x/' + map.get(p)[0])), made = new Map();
+    const get = async p => open(key, await pull(base + 'x/' + map.get(p)[0]));
     const blob = p => { if (!made.has(p)) { const job = make(p); job.catch(() => made.delete(p)); made.set(p, job); } return made.get(p); };
     const swap = async (t, find, at) => { const hits = [...t.matchAll(find)], to = await Promise.all(hits.map(m => { const p = inside(at(m[2])); return p ? blob(p) : null; })); let out = '', i = 0; hits.forEach((m, n) => { out += t.slice(i, m.index) + (to[n] ? m[1] + to[n] + m[3] : m[0]); i = m.index + m[0].length; }); return out + t.slice(i); };
     const make = async p => { const type = map.get(p)[1]; let b = await get(p); if (type.startsWith('text/css')) b = await swap(new TextDecoder().decode(b), /(url\(['"]?)([^'")#][^'")]*)(['"]?\))/g, u => new URL(u, location.origin + base.slice(0, -1) + p).href); return URL.createObjectURL(new Blob([b], { type })); };
 
-    let path = decodeURIComponent(location.pathname.slice(base.length - 1)); if (path.length > 1) path = path.replace(/\/$/, ''); if (path === '/index.html') path = '/'; if (!map.has(path)) path = '/404';
+    const at = u => { let p = decodeURIComponent(u.pathname.slice(base.length - 1)); if (p.length > 1) p = p.replace(/\/$/, ''); return p === '/index.html' ? '/' : p; };
+    let path = at(location); if (!map.has(path)) path = '/404';
     let html = new TextDecoder().decode(await get(path));
     html = await swap(html, /(<(?:link|script)\b[^>]*?\s(?:href|src)=")([^"]+)(")/g, u => u);
     const blank = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     html = html.replace(/(<img\b[^>]*?\s)src="([^"]+)"/g, (m, a, u) => inside(u) ? `${a}src="${blank}" data-lock="${inside(u)}"` : m);
 
     // Pictures that a page script asks for by address go the same way.
-    const own = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'), put = (img, p) => { img.dataset.lock = p; return blob(p).then(u => { if (img.dataset.lock === p) own.set.call(img, u); }, () => {}); };
+    const put = (img, p) => { img.dataset.lock = p; return blob(p).then(u => { if (img.dataset.lock === p) own.set.call(img, u); }, () => {}); };
     Object.defineProperty(HTMLImageElement.prototype, 'src', { ...own, set(v) { const p = inside(v); if (p) put(this, p); else own.set.call(this, v); } });
     window.familyFile = async u => { const p = inside(u); return p ? new Blob([await get(p)], { type: map.get(p)[1] }) : null; };
     window.familyLock = async () => { mem('k', null); mem('plain', null); mem('in', null); try { await keys('readwrite', s => s.delete('key')); } catch { /* nothing was kept */ } };
@@ -54,7 +56,17 @@
     document.open(); document.write(html); document.close();
     const imgs = [...document.querySelectorAll('img[data-lock]')];
     if ('IntersectionObserver' in window) { const io = new IntersectionObserver(l => l.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); put(e.target, e.target.dataset.lock); } }), { rootMargin: '900px' }); imgs.forEach(i => io.observe(i)); } else imgs.forEach(i => put(i, i.dataset.lock));
+    if (mem('plain') !== '1') turn(at, path, () => read(key, map));
     if (location.hash) addEventListener('load', () => { const e = document.getElementById(decodeURIComponent(location.hash.slice(1))); if (e) e.scrollIntoView(); });
+  };
+
+  // A browser that saves nothing would ask for the password on every page. There, links are followed without leaving this one.
+  const turn = (at, here, again) => {
+    const go = url => again().then(() => { if (!location.hash) scrollTo(0, 0); }, () => { location.href = url; });
+    document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href]'); if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (a.getAttribute('target') || '_self') !== '_self') return;
+      const u = new URL(a.getAttribute('href'), location.href); if (u.origin !== location.origin || !u.pathname.startsWith(base) || /\.pdf$/.test(u.pathname) || (at(u) === here && u.hash)) return;
+      e.preventDefault(); history.pushState(null, '', u.href); go(u.href); });
+    addEventListener('popstate', () => { if (at(location) !== here) go(location.href); });
   };
 
   const enter = async (key, map) => { const again = Date.now() - (+mem('in') || 0) < 15000; if (!again && await worker()) { mem('in', Date.now()); return location.reload(); } return read(key, map); };
@@ -63,9 +75,9 @@
     e.preventDefault(); if (go.disabled) return; go.disabled = true; say('Opening…');
     let b; try { b = await index(); } catch { return show('The site could not be reached. Please check your connection and try again.'); }
     try {
-      // Phones like to add a capital letter or a space, so a second try is made without them.
-      const typed = pw.value.trim();
-      for (const word of new Set([typed, typed.toLowerCase().replace(/\s+/g, '')])) { const raw = await derive(word), key = await ready(raw), map = await list(key, b); if (map) { await keep(key, raw); return await enter(key, map); } }
+      // Phones like to add a capital letter or a space, and a copied password can bring quote marks or a full stop. Try again without them.
+      const typed = pw.value.trim(), small = typed.toLowerCase().replace(/\s+/g, '');
+      for (const word of new Set([typed, small, small.replace(/[^a-z0-9]+/g, '')])) { if (!word) continue; const raw = await derive(word), key = await ready(raw), map = await list(key, b); if (map) { await keep(key, raw); return await enter(key, map); } }
       show('That is not the password. Please try again.'); pw.select();
     } catch { show('Something went wrong while opening the site. Please try again.'); }
   });
